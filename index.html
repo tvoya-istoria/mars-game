@@ -1,0 +1,1113 @@
+<!DOCTYPE html>
+<html>
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>КУПОЛ «ОЛИМП-4» — Твоя История</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; user-select: none; -webkit-user-select: none; }
+    html, body {
+      width: 100%; height: 100%; background: #05070d;
+      display: flex; align-items: center; justify-content: center;
+      overflow: hidden; font-family: system-ui, -apple-system, 'Segoe UI', Roboto, sans-serif;
+    }
+    canvas {
+      display: block; width: 100vw; height: 100vh;
+      max-width: 56.25vh; max-height: 177.78vw;
+      background: #090d16; box-shadow: 0 0 60px rgba(0,0,0,0.9);
+      touch-action: none;
+    }
+  </style>
+</head>
+<body>
+<canvas id="game" width="720" height="1280"></canvas>
+
+<script>
+(() => {
+  const canvas = document.getElementById('game');
+  const ctx = canvas.getContext('2d');
+  const W = 720, H = 1280;
+
+  // ==========================================
+  // 1. ПРОЦЕДУРНЫЙ ЗВУКОВОЙ ДВИЖОК (WEB AUDIO)
+  // ==========================================
+  class MarsGameAudio {
+    constructor() {
+      this.ctx = null;
+      this.noiseBuf = null;
+      this.hissGain = null;
+      this.weldGain = null;
+      this.showerGain = null;
+      this.muted = false;
+    }
+
+    init() {
+      if (this.ctx) {
+        if (this.ctx.state === 'suspended') this.ctx.resume();
+        return;
+      }
+      const AC = window.AudioContext || window.webkitAudioContext;
+      this.ctx = new AC();
+
+      // Розовый шум для свиста воздуха, душа и искр
+      const sr = this.ctx.sampleRate;
+      const len = sr * 2;
+      this.noiseBuf = this.ctx.createBuffer(1, len, sr);
+      const data = this.noiseBuf.getChannelData(0);
+      let b0=0, b1=0, b2=0, b3=0, b4=0, b5=0, b6=0;
+      for (let i = 0; i < len; i++) {
+        const w = Math.random() * 2 - 1;
+        b0 = 0.99886 * b0 + w * 0.0555179;
+        b1 = 0.99332 * b1 + w * 0.0750759;
+        b2 = 0.96900 * b2 + w * 0.1538520;
+        b3 = 0.86650 * b3 + w * 0.3104856;
+        b4 = 0.55000 * b4 + w * 0.5329522;
+        b5 = -0.7616 * b5 - w * 0.0168980;
+        data[i] = (b0 + b1 + b2 + b3 + b4 + b5 + b6 + w * 0.5362) * 0.08;
+        b6 = w * 0.115926;
+      }
+
+      // Постоянный поток свиста разгерметизации
+      const hissSrc = this.ctx.createBufferSource();
+      hissSrc.buffer = this.noiseBuf;
+      hissSrc.loop = true;
+      const hissFilter = this.ctx.createBiquadFilter();
+      hissFilter.type = 'bandpass';
+      hissFilter.frequency.value = 2600;
+      hissFilter.Q.value = 3.2;
+      this.hissGain = this.ctx.createGain();
+      this.hissGain.gain.value = 0;
+      hissSrc.connect(hissFilter).connect(this.hissGain).connect(this.ctx.destination);
+      hissSrc.start();
+
+      // Поток лазерной сварки
+      const weldSrc = this.ctx.createBufferSource();
+      weldSrc.buffer = this.noiseBuf;
+      weldSrc.loop = true;
+      const weldFilter = this.ctx.createBiquadFilter();
+      weldFilter.type = 'highpass';
+      weldFilter.frequency.value = 1800;
+      this.weldGain = this.ctx.createGain();
+      this.weldGain.gain.value = 0;
+      weldSrc.connect(weldFilter).connect(this.weldGain).connect(this.ctx.destination);
+      weldSrc.start();
+
+      // Поток душа дезактивации
+      const shSrc = this.ctx.createBufferSource();
+      shSrc.buffer = this.noiseBuf;
+      shSrc.loop = true;
+      const shFilter = this.ctx.createBiquadFilter();
+      shFilter.type = 'lowpass';
+      shFilter.frequency.value = 1100;
+      this.showerGain = this.ctx.createGain();
+      this.showerGain.gain.value = 0;
+      shSrc.connect(shFilter).connect(this.showerGain).connect(this.ctx.destination);
+      shSrc.start();
+    }
+
+    setLoops(hissLevel, isWelding, isShowering) {
+      if (!this.ctx || this.muted) return;
+      const now = this.ctx.currentTime;
+      this.hissGain.gain.setTargetAtTime(Math.min(0.32, hissLevel * 0.09), now, 0.08);
+      this.weldGain.gain.setTargetAtTime(isWelding ? 0.28 : 0, now, 0.04);
+      this.showerGain.gain.setTargetAtTime(isShowering ? 0.35 : 0, now, 0.05);
+    }
+
+    playMeteorHit() {
+      if (!this.ctx || this.muted) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(140, now);
+      osc.frequency.exponentialRampToValueAtTime(32, now + 0.38);
+      g.gain.setValueAtTime(0.42, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.4);
+      osc.connect(g).connect(this.ctx.destination);
+      osc.start(now); osc.stop(now + 0.42);
+    }
+
+    playSuccess() {
+      if (!this.ctx || this.muted) return;
+      const now = this.ctx.currentTime;
+      [523.25, 659.25, 783.99].forEach((f, idx) => {
+        const osc = this.ctx.createOscillator();
+        const g = this.ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.setValueAtTime(f, now + idx * 0.06);
+        g.gain.setValueAtTime(0.18, now + idx * 0.06);
+        g.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.06 + 0.22);
+        osc.connect(g).connect(this.ctx.destination);
+        osc.start(now + idx * 0.06); osc.stop(now + idx * 0.06 + 0.24);
+      });
+    }
+
+    playAlarmBeep() {
+      if (!this.ctx || this.muted) return;
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(880, now);
+      osc.frequency.setValueAtTime(660, now + 0.12);
+      g.gain.setValueAtTime(0.14, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.25);
+      osc.connect(g).connect(this.ctx.destination);
+      osc.start(now); osc.stop(now + 0.26);
+    }
+
+    playGameOver() {
+      if (!this.ctx || this.muted) return;
+      this.setLoops(0, false, false);
+      const now = this.ctx.currentTime;
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'sawtooth';
+      osc.frequency.setValueAtTime(190, now);
+      osc.frequency.exponentialRampToValueAtTime(38, now + 0.9);
+      g.gain.setValueAtTime(0.38, now);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.95);
+      osc.connect(g).connect(this.ctx.destination);
+      osc.start(now); osc.stop(now + 1.0);
+    }
+  }
+
+  const audio = new MarsGameAudio();
+
+  // ==========================================
+  // 2. СОСТОЯНИЕ ИГРЫ И КОНСТАНТЫ МОДУЛЯ
+  // ==========================================
+  const FLOOR_Y = 930;
+  const LEFT_WALL = 75;
+  const RIGHT_WALL = 645;
+
+  // Станции внутри купола
+  const STATIONS = {
+    shower: { x: 145, y: FLOOR_Y, w: 110, label: 'ДУШ ОТ ПЫЛИ', color: '#38bdf8' },
+    o2gen:  { x: 575, y: FLOOR_Y, w: 115, label: 'ГЕНЕРАТОР O₂', color: '#34d399' }
+  };
+
+  let state = 'MENU'; // MENU | PLAY | GAMEOVER
+  let timeSurvived = 0;
+  let bestTime = parseFloat(localStorage.getItem('mars_dome_best') || '0');
+  let deathReason = '';
+  let copiedToast = 0;
+
+  // Параметры выживания
+  let oxygen = 100;     // 0..100 %
+  let pressure = 100;   // 0..100 кПа (критично < 15)
+  let toxicity = 0;     // 0..100 % (перхлоратная пыль в лёгких)
+  let genHealth = 100;  // 0..100 % (состояние генератора O2)
+
+  // Персонаж (Марсианин 212 см)
+  const hero = {
+    x: 360,
+    y: FLOOR_Y,
+    targetX: 360,
+    vx: 0,
+    facing: 1,
+    walkPhase: 0,
+    action: 'IDLE', // IDLE | WELD | SHOWER | REPAIR_O2
+    coughTimer: 0
+  };
+
+  // Пробоины, частицы, метеориты, звёзды
+  let breaches = [];
+  let sparks = [];
+  let dustParticles = [];
+  let waterDrops = [];
+  let meteors = [];
+  let screenShake = 0;
+  let alarmCooldown = 0;
+  let nextBreachTimer = 1.2;
+  let nextMeteorVisual = 0.8;
+
+  const stars = Array.from({ length: 65 }, () => ({
+    x: Math.random() * W,
+    y: Math.random() * 540,
+    r: 0.8 + Math.random() * 1.8,
+    a: 0.3 + Math.random() * 0.7
+  }));
+
+  function resetGame() {
+    timeSurvived = 0;
+    oxygen = 100;
+    pressure = 100;
+    toxicity = 0;
+    genHealth = 100;
+    hero.x = 360;
+    hero.targetX = 360;
+    hero.vx = 0;
+    hero.action = 'IDLE';
+    breaches = [];
+    sparks = [];
+    dustParticles = [];
+    waterDrops = [];
+    meteors = [];
+    screenShake = 0;
+    nextBreachTimer = 0.7;
+    spawnBreach();
+    state = 'PLAY';
+  }
+
+  function spawnBreach() {
+    // Размещаем трещину на куполе (дуга сверху или боковые окна)
+    const side = Math.random();
+    let bx, by;
+    if (side < 0.35) {
+      bx = 130 + Math.random() * 150;
+      by = 560 + Math.random() * 170;
+    } else if (side < 0.7) {
+      bx = 440 + Math.random() * 150;
+      by = 560 + Math.random() * 170;
+    } else {
+      bx = 240 + Math.random() * 240;
+      by = 465 + Math.random() * 110;
+    }
+    // Не спавним слишком близко к уже существующей
+    for (const b of breaches) {
+      if (Math.hypot(b.x - bx, b.y - by) < 85) return;
+    }
+    breaches.push({
+      x: bx,
+      y: by,
+      hp: 100,
+      maxHp: 100,
+      size: 24 + Math.random() * 14,
+      pulse: Math.random() * 6
+    });
+    screenShake = 14;
+    audio.playMeteorHit();
+  }
+
+  // ==========================================
+  // 3. УПРАВЛЕНИЕ ТАПАМИ / КЛИКАМИ
+  // ==========================================
+  function getCanvasCoords(e) {
+    const rect = canvas.getBoundingClientRect();
+    const clientX = e.touches ? e.touches[0].clientX : e.clientX;
+    const clientY = e.touches ? e.touches[0].clientY : e.clientY;
+    return {
+      x: ((clientX - rect.left) / rect.width) * W,
+      y: ((clientY - rect.top) / rect.height) * H
+    };
+  }
+
+  function handlePointer(e) {
+    e.preventDefault();
+    audio.init();
+    const pt = getCanvasCoords(e);
+
+    if (state === 'MENU') {
+      // Кнопка СТАРТ
+      if (pt.y > 760 && pt.y < 930) {
+        resetGame();
+      }
+      return;
+    }
+
+    if (state === 'GAMEOVER') {
+      // Кнопка ИГРАТЬ СНОВА
+      if (pt.y > 820 && pt.y < 935) {
+        resetGame();
+        return;
+      }
+      // Кнопка ПОДЕЛИТЬСЯ РЕЗУЛЬТАТОМ
+      if (pt.y > 955 && pt.y < 1055) {
+        copyScoreToClipboard();
+        return;
+      }
+      return;
+    }
+
+    if (state === 'PLAY') {
+      // Если тапнули прямо по пробоине — бежим точно под неё
+      let clickedBreach = null;
+      let minDist = 110;
+      for (const b of breaches) {
+        const d = Math.hypot(pt.x - b.x, pt.y - b.y);
+        if (d < minDist) {
+          minDist = d;
+          clickedBreach = b;
+        }
+      }
+      if (clickedBreach) {
+        hero.targetX = Math.max(LEFT_WALL + 40, Math.min(RIGHT_WALL - 40, clickedBreach.x));
+      } else {
+        hero.targetX = Math.max(LEFT_WALL + 40, Math.min(RIGHT_WALL - 40, pt.x));
+      }
+    }
+  }
+
+  canvas.addEventListener('touchstart', handlePointer, { passive: false });
+  canvas.addEventListener('mousedown', handlePointer);
+
+  function copyScoreToClipboard() {
+    const sec = timeSurvived.toFixed(1);
+    const text = `🚀 Я продержался ${sec} сек. в куполе «ОЛИМП-4» на Марсе при разгерметизации и токсичной пыли! Сможешь побить мой рекорд? @tvoya_istoria`;
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      navigator.clipboard.writeText(text).catch(() => {});
+    }
+    copiedToast = 2.5;
+  }
+
+  // ==========================================
+  // 4. ЛОГИКА ОБНОВЛЕНИЯ (UPDATE)
+  // ==========================================
+  function update(dt) {
+    if (copiedToast > 0) copiedToast -= dt;
+
+    // Фоновые метеоры в марсианском небе
+    nextMeteorVisual -= dt;
+    if (nextMeteorVisual <= 0) {
+      nextMeteorVisual = 0.5 + Math.random() * 1.4;
+      meteors.push({
+        x: 100 + Math.random() * 620,
+        y: 60 + Math.random() * 180,
+        vx: -260 - Math.random() * 180,
+        vy: 150 + Math.random() * 120,
+        life: 0.7
+      });
+    }
+    for (let i = meteors.length - 1; i >= 0; i--) {
+      const m = meteors[i];
+      m.x += m.vx * dt;
+      m.y += m.vy * dt;
+      m.life -= dt;
+      if (m.life <= 0) meteors.splice(i, 1);
+    }
+
+    if (state !== 'PLAY') {
+      audio.setLoops(0, false, false);
+      return;
+    }
+
+    timeSurvived += dt;
+    if (screenShake > 0) screenShake = Math.max(0, screenShake - dt * 35);
+
+    // Постепенное усложнение: каждые 15 секунд метеоры бьют чаще
+    const difficulty = 1 + timeSurvived / 28;
+    nextBreachTimer -= dt * difficulty;
+    if (nextBreachTimer <= 0 && breaches.length < 4) {
+      spawnBreach();
+      nextBreachTimer = Math.max(2.6, 6.2 - timeSurvived * 0.05);
+    }
+
+    // Движение персонажа
+    const dx = hero.targetX - hero.x;
+    const speed = 340;
+    if (Math.abs(dx) > 6) {
+      const step = Math.sign(dx) * Math.min(Math.abs(dx), speed * dt);
+      hero.x += step;
+      hero.facing = Math.sign(dx);
+      hero.walkPhase += dt * 11;
+    } else {
+      hero.walkPhase = 0;
+    }
+
+    // Определение активного действия персонажа
+    hero.action = 'IDLE';
+
+    // 1. Проверка душа дезактивации
+    if (Math.abs(hero.x - STATIONS.shower.x) < 48 && toxicity > 2) {
+      hero.action = 'SHOWER';
+      toxicity = Math.max(0, toxicity - 34 * dt);
+      for (let i = 0; i < 3; i++) {
+        waterDrops.push({
+          x: STATIONS.shower.x - 28 + Math.random() * 56,
+          y: FLOOR_Y - 255,
+          vy: 380 + Math.random() * 160
+        });
+      }
+    }
+
+    // 2. Проверка генератора кислорода
+    if (hero.action === 'IDLE' && Math.abs(hero.x - STATIONS.o2gen.x) < 52 && (genHealth < 98 || oxygen < 95)) {
+      hero.action = 'REPAIR_O2';
+      genHealth = Math.min(100, genHealth + 28 * dt);
+      oxygen = Math.min(100, oxygen + 14 * dt);
+      if (Math.random() < 0.5) {
+        sparks.push({
+          x: STATIONS.o2gen.x + (Math.random() - 0.5) * 30,
+          y: FLOOR_Y - 95,
+          vx: (Math.random() - 0.5) * 180,
+          vy: -80 - Math.random() * 120,
+          life: 0.35,
+          color: '#34d399'
+        });
+      }
+    }
+
+    // 3. Проверка ближайшей пробоины для лазерной сварки
+    let activeBreach = null;
+    if (hero.action === 'IDLE') {
+      let bestDist = 78;
+      for (const b of breaches) {
+        const d = Math.abs(hero.x - b.x);
+        if (d < bestDist) {
+          bestDist = d;
+          activeBreach = b;
+        }
+      }
+      if (activeBreach) {
+        hero.action = 'WELD';
+        hero.facing = activeBreach.x >= hero.x ? 1 : -1;
+        activeBreach.hp -= 56 * dt;
+        // Искры лазерной сварки
+        for (let i = 0; i < 2; i++) {
+          sparks.push({
+            x: activeBreach.x,
+            y: activeBreach.y,
+            vx: (Math.random() - 0.5) * 260,
+            vy: -60 + Math.random() * 220,
+            life: 0.3 + Math.random() * 0.25,
+            color: Math.random() < 0.5 ? '#38bdf8' : '#fde047'
+          });
+        }
+        if (activeBreach.hp <= 0) {
+          breaches.splice(breaches.indexOf(activeBreach), 1);
+          audio.playSuccess();
+          activeBreach = null;
+        }
+      }
+    }
+
+    // Влияние пробоин на давление, кислород и токсичную пыль
+    const breachCount = breaches.length;
+    if (breachCount > 0) {
+      pressure -= breachCount * 4.2 * dt;
+      oxygen -= breachCount * 3.1 * dt;
+      toxicity += breachCount * 3.6 * dt;
+
+      // Потоки красной перхлоратной пыли из трещин
+      for (const b of breaches) {
+        b.pulse += dt * 8;
+        if (Math.random() < 0.65) {
+          dustParticles.push({
+            x: b.x + (Math.random() - 0.5) * 14,
+            y: b.y + (Math.random() - 0.5) * 14,
+            vx: (360 - b.x) * (0.4 + Math.random() * 0.5),
+            vy: 60 + Math.random() * 140,
+            r: 3 + Math.random() * 5,
+            life: 1.4
+          });
+        }
+      }
+    } else {
+      // Если все трещины заварены, давление медленно восстанавливается
+      pressure = Math.min(100, pressure + 5.5 * dt);
+    }
+
+    // Работа генератора O2
+    genHealth = Math.max(0, genHealth - (1.8 + breachCount * 0.9) * dt);
+    if (genHealth > 25 && breachCount === 0) {
+      oxygen = Math.min(100, oxygen + (genHealth / 100) * 4.5 * dt);
+    } else if (genHealth <= 25) {
+      oxygen -= 3.2 * dt;
+    }
+
+    // Обновление частиц
+    for (let i = sparks.length - 1; i >= 0; i--) {
+      const s = sparks[i];
+      s.x += s.vx * dt;
+      s.y += s.vy * dt;
+      s.vy += 420 * dt;
+      s.life -= dt;
+      if (s.life <= 0) sparks.splice(i, 1);
+    }
+    for (let i = dustParticles.length - 1; i >= 0; i--) {
+      const p = dustParticles[i];
+      p.x += p.vx * dt;
+      p.y += p.vy * dt;
+      p.life -= dt;
+      if (p.life <= 0 || p.y > FLOOR_Y) dustParticles.splice(i, 1);
+    }
+    for (let i = waterDrops.length - 1; i >= 0; i--) {
+      const w = waterDrops[i];
+      w.y += w.vy * dt;
+      if (w.y > FLOOR_Y) waterDrops.splice(i, 1);
+    }
+
+    // Звуковые петли и тревога
+    audio.setLoops(breachCount, hero.action === 'WELD', hero.action === 'SHOWER');
+    alarmCooldown -= dt;
+    if ((pressure < 30 || oxygen < 30 || toxicity > 70) && alarmCooldown <= 0) {
+      audio.playAlarmBeep();
+      alarmCooldown = 1.1;
+    }
+
+    // Проверка поражения
+    if (pressure <= 0) {
+      triggerGameOver('РАЗГЕРМЕТИЗАЦИЯ: Кровь закипела при падении давления ниже 6 кПа');
+    } else if (oxygen <= 0) {
+      triggerGameOver('ГИПОКСИЯ: Запас кислорода в генераторе «Олимп-4» иссяк');
+    } else if (toxicity >= 100) {
+      triggerGameOver('ОТРАВЛЕНИЕ ПЕРХЛОРАТАМИ: Токсичная марсианская пыль поразила лёгкие');
+    }
+
+    hero._activeBreach = activeBreach;
+  }
+
+  function triggerGameOver(reason) {
+    state = 'GAMEOVER';
+    deathReason = reason;
+    if (timeSurvived > bestTime) {
+      bestTime = timeSurvived;
+      localStorage.setItem('mars_dome_best', bestTime.toFixed(1));
+    }
+    audio.playGameOver();
+  }
+
+  // ==========================================
+  // 5. ОТРИСОВКА КАДРА (CINEMA 2D RENDERER)
+  // ==========================================
+  function drawBackgroundAndMars() {
+    // Космическое небо Марса
+    const sky = ctx.createLinearGradient(0, 0, 0, FLOOR_Y);
+    sky.addColorStop(0, '#05070e');
+    sky.addColorStop(0.55, '#190c14');
+    sky.addColorStop(1, '#451514');
+    ctx.fillStyle = sky;
+    ctx.fillRect(0, 0, W, H);
+
+    // Звёзды
+    for (const s of stars) {
+      ctx.fillStyle = `rgba(248, 250, 252, ${s.a})`;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, s.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Падающие метеоры
+    for (const m of meteors) {
+      ctx.strokeStyle = 'rgba(251, 146, 60, 0.75)';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(m.x, m.y);
+      ctx.lineTo(m.x - m.vx * 0.14, m.y - m.vy * 0.14);
+      ctx.stroke();
+    }
+
+    // Далёкие марсианские каньоны и гора Олимп на горизонте
+    ctx.fillStyle = '#2a0d10';
+    ctx.beginPath();
+    ctx.moveTo(0, 690);
+    ctx.lineTo(140, 610);
+    ctx.lineTo(310, 650);
+    ctx.lineTo(520, 585);
+    ctx.lineTo(720, 660);
+    ctx.lineTo(720, FLOOR_Y);
+    ctx.lineTo(0, FLOOR_Y);
+    ctx.closePath();
+    ctx.fill();
+
+    // Поверхность красной планеты за куполом
+    ctx.fillStyle = '#5c1d18';
+    ctx.fillRect(0, 740, W, FLOOR_Y - 740);
+  }
+
+  function drawDomeInterior() {
+    // Стеклянный герметичный купол «ОЛИМП-4»
+    ctx.save();
+    ctx.beginPath();
+    ctx.moveTo(LEFT_WALL, FLOOR_Y);
+    ctx.lineTo(LEFT_WALL, 640);
+    ctx.arc(360, 640, 285, Math.PI, 0, false);
+    ctx.lineTo(RIGHT_WALL, FLOOR_Y);
+    ctx.closePath();
+
+    // Внутренняя атмосфера отсека
+    const innerGrad = ctx.createLinearGradient(0, 360, 0, FLOOR_Y);
+    innerGrad.addColorStop(0, 'rgba(15, 23, 42, 0.78)');
+    innerGrad.addColorStop(1, 'rgba(17, 24, 39, 0.94)');
+    ctx.fillStyle = innerGrad;
+    ctx.fill();
+
+    // Красная пульсация тревоги внутри купола при опасности
+    if (breaches.length > 0 || oxygen < 30 || pressure < 30) {
+      const pulse = 0.08 + 0.08 * Math.sin(performance.now() * 0.008);
+      ctx.fillStyle = `rgba(239, 68, 68, ${pulse})`;
+      ctx.fill();
+    }
+
+    // Каркас купола (титановые балки)
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 10;
+    ctx.stroke();
+
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.25)';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.restore();
+
+    // Внутренние переборки и надпись сектора
+    ctx.fillStyle = 'rgba(148, 163, 184, 0.14)';
+    ctx.font = 'bold 22px system-ui';
+    ctx.textAlign = 'center';
+    ctx.fillText('СЕКТОР ОЛИМП-4 // ГРАВИТАЦИЯ 0.38G', 360, 535);
+
+    // 1. Станция слева: ДУШ ДЕЗАКТИВАЦИИ
+    const sh = STATIONS.shower;
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(sh.x - 42, FLOOR_Y - 265, 84, 14);
+    ctx.fillRect(sh.x - 48, FLOOR_Y - 265, 10, 265);
+    // Подсветка статуса токсичности
+    ctx.fillStyle = toxicity > 45 ? '#ef4444' : '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(sh.x, FLOOR_Y - 275, 7, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = 'bold 16px system-ui';
+    ctx.fillText('ДУШ ПЫЛИ', sh.x, FLOOR_Y - 290);
+
+    // 2. Станция справа: ГЕНЕРАТОР КИСЛОРОДА O2
+    const gen = STATIONS.o2gen;
+    ctx.fillStyle = '#1e293b';
+    ctx.strokeStyle = genHealth < 35 ? '#ef4444' : '#34d399';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.roundRect(gen.x - 46, FLOOR_Y - 155, 92, 155, 10);
+    ctx.fill();
+    ctx.stroke();
+
+    // Индикатор заряда генератора
+    const barH = 105 * (genHealth / 100);
+    ctx.fillStyle = genHealth < 35 ? '#ef4444' : '#34d399';
+    ctx.fillRect(gen.x - 24, FLOOR_Y - 25 - barH, 48, barH);
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = 'bold 18px system-ui';
+    ctx.fillText('O₂ GEN', gen.x, FLOOR_Y - 168);
+    ctx.font = 'bold 15px system-ui';
+    ctx.fillText(`${Math.ceil(genHealth)}%`, gen.x, FLOOR_Y - 72);
+
+    // Пол модуля и фундамент
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(0, FLOOR_Y, W, H - FLOOR_Y);
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(LEFT_WALL - 15, FLOOR_Y, RIGHT_WALL - LEFT_WALL + 30, 14);
+  }
+
+  function drawBreaches() {
+    for (const b of breaches) {
+      ctx.save();
+      ctx.translate(b.x, b.y);
+
+      // Затягивающий вихрь воздуха
+      const r = b.size + Math.sin(b.pulse) * 4;
+      const grad = ctx.createRadialGradient(0, 0, 2, 0, 0, r * 1.9);
+      grad.addColorStop(0, 'rgba(239, 68, 68, 0.95)');
+      grad.addColorStop(0.5, 'rgba(249, 115, 22, 0.45)');
+      grad.addColorStop(1, 'rgba(239, 68, 68, 0)');
+      ctx.fillStyle = grad;
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 1.9, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Чёрная трещина в стекле
+      ctx.strokeStyle = '#fef08a';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(-r * 0.7, -r * 0.4);
+      ctx.lineTo(-r * 0.15, r * 0.1);
+      ctx.lineTo(r * 0.65, -r * 0.5);
+      ctx.moveTo(-r * 0.15, r * 0.1);
+      ctx.lineTo(r * 0.3, r * 0.75);
+      ctx.stroke();
+
+      // Полоска прочности сварки над трещиной
+      ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+      ctx.fillRect(-32, -r - 22, 64, 9);
+      ctx.fillStyle = '#38bdf8';
+      ctx.fillRect(-30, -r - 20, 60 * (1 - b.hp / b.maxHp), 5);
+
+      ctx.restore();
+    }
+  }
+
+  function drawMartianHero() {
+    ctx.save();
+    ctx.translate(hero.x, hero.y);
+
+    // Тень под ногами
+    ctx.fillStyle = 'rgba(0, 0, 0, 0.45)';
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 34, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    const walkSwing = Math.sin(hero.walkPhase) * 18;
+    const bob = Math.abs(Math.cos(hero.walkPhase)) * 5;
+
+    // Длинные марсианские ноги (рост 212 см)
+    ctx.strokeStyle = '#0f172a';
+    ctx.lineWidth = 10;
+    ctx.lineCap = 'round';
+    // Левая нога
+    ctx.beginPath();
+    ctx.moveTo(-9, -110 - bob);
+    ctx.lineTo(-12 - walkSwing, -55 - bob * 0.5);
+    ctx.lineTo(-14 - walkSwing * 1.2, -4);
+    ctx.stroke();
+    // Правая нога
+    ctx.beginPath();
+    ctx.moveTo(9, -110 - bob);
+    ctx.lineTo(12 + walkSwing, -55 - bob * 0.5);
+    ctx.lineTo(14 + walkSwing * 1.2, -4);
+    ctx.stroke();
+
+    // Фирменная чёрная толстовка (#111827) + марсианская бочкообразная грудь
+    ctx.fillStyle = '#111827';
+    ctx.strokeStyle = '#334155';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(-24, -195 - bob);
+    ctx.lineTo(24, -195 - bob);
+    ctx.lineTo(17, -108 - bob);
+    ctx.lineTo(-17, -108 - bob);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Рентген-просвет пористых костей при высокой токсичности или низком давлении
+    const stress = Math.max(toxicity / 100, (100 - pressure) / 100);
+    if (stress > 0.35) {
+      ctx.strokeStyle = `rgba(248, 250, 252, ${stress * 0.7})`;
+      ctx.lineWidth = 2.2;
+      // Позвоночник и рёбра
+      ctx.beginPath();
+      ctx.moveTo(0, -188 - bob);
+      ctx.lineTo(0, -114 - bob);
+      for (let r = 0; r < 4; r++) {
+        const ry = -178 + r * 11 - bob;
+        ctx.moveTo(-13, ry);
+        ctx.lineTo(13, ry);
+      }
+      ctx.stroke();
+    }
+
+    // Длинная марсианская шея и фирменная белая голова rgb(248, 250, 252)
+    ctx.fillStyle = 'rgb(248, 250, 252)';
+    ctx.fillRect(-6, -212 - bob, 12, 20);
+
+    // Слегка увеличенный череп марсианина
+    ctx.beginPath();
+    ctx.ellipse(0, -238 - bob, 27, 31, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Огромные тёмные марсианские зрачки (адаптация к 43% света)
+    const eyeX = hero.facing * 9;
+    ctx.fillStyle = '#090d16';
+    ctx.beginPath();
+    ctx.ellipse(eyeX - 7, -238 - bob, 5.2, 6.8, 0, 0, Math.PI * 2);
+    ctx.ellipse(eyeX + 8, -238 - bob, 5.2, 6.8, 0, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Блики в глазах
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(eyeX - 8.5, -240 - bob, 1.8, 0, Math.PI * 2);
+    ctx.arc(eyeX + 6.5, -240 - bob, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Рука с лазерным резаком
+    const armTargetX = hero.facing * 36;
+    const armTargetY = hero.action === 'WELD' ? -185 - bob : -140 - bob;
+    ctx.strokeStyle = '#1f2937';
+    ctx.lineWidth = 9;
+    ctx.beginPath();
+    ctx.moveTo(hero.facing * 14, -184 - bob);
+    ctx.lineTo(armTargetX, armTargetY);
+    ctx.stroke();
+
+    // Корпус лазерного резака
+    ctx.fillStyle = '#38bdf8';
+    ctx.fillRect(armTargetX - 6, armTargetY - 5, 14, 10);
+
+    ctx.restore();
+
+    // Луч лазерной сварки до трещины
+    if (hero.action === 'WELD' && hero._activeBreach) {
+      const b = hero._activeBreach;
+      const startX = hero.x + hero.facing * 40;
+      const startY = hero.y - 185;
+      ctx.save();
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 6;
+      ctx.shadowColor = '#38bdf8';
+      ctx.shadowBlur = 18;
+      ctx.beginPath();
+      ctx.moveTo(startX, startY);
+      ctx.lineTo(b.x, b.y);
+      ctx.stroke();
+
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.restore();
+    }
+  }
+
+  function drawParticles() {
+    // Токсичная красная пыль
+    for (const p of dustParticles) {
+      ctx.fillStyle = `rgba(239, 68, 68, ${Math.min(0.85, p.life)})`;
+      ctx.beginPath();
+      ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Искры сварки и генератора
+    for (const s of sparks) {
+      ctx.fillStyle = s.color;
+      ctx.beginPath();
+      ctx.arc(s.x, s.y, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Капли душа дезактивации
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.8)';
+    ctx.lineWidth = 2.5;
+    for (const w of waterDrops) {
+      ctx.beginPath();
+      ctx.moveTo(w.x, w.y);
+      ctx.lineTo(w.x, w.y + 14);
+      ctx.stroke();
+    }
+  }
+
+  function drawHUD() {
+    // Верхняя панель телеметрии
+    ctx.fillStyle = 'rgba(9, 13, 22, 0.88)';
+    ctx.beginPath();
+    ctx.roundRect(24, 24, W - 48, 220, 22);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(148, 163, 184, 0.25)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Таймер выживания
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = 'bold 18px system-ui';
+    ctx.textAlign = 'left';
+    ctx.fillText('ВРЕМЯ ВЫЖИВАНИЯ', 48, 62);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '900 44px system-ui';
+    ctx.fillText(`${timeSurvived.toFixed(1)} С`, 48, 110);
+
+    // Рекорд справа
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = 'bold 18px system-ui';
+    ctx.fillText('РЕКОРД КАНАЛА', W - 48, 62);
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = '900 32px system-ui';
+    ctx.fillText(`${bestTime.toFixed(1)} С`, W - 48, 106);
+
+    // Три шкалы жизнеобеспечения
+    drawGauge(48, 140, 195, 'ДАВЛЕНИЕ', pressure, pressure < 30 ? '#ef4444' : '#38bdf8', `${Math.round(pressure)} кПа`);
+    drawGauge(262, 140, 195, 'КИСЛОРОД O₂', oxygen, oxygen < 30 ? '#ef4444' : '#34d399', `${Math.round(oxygen)}%`);
+    drawGauge(476, 140, 195, 'ПЫЛЬ В ЛЁГКИХ', toxicity, toxicity > 65 ? '#ef4444' : '#fb923c', `${Math.round(toxicity)}%`);
+
+    // Подсказка внизу экрана
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = '600 20px system-ui';
+    let hint = 'ТАПАЙ ПО ЭКРАНУ: ЗАВАРИВАЙ ПРОБОИНЫ В КУПОЛЕ';
+    if (toxicity > 55) hint = '⚠️ ВЫСОКАЯ ТОКСИЧНОСТЬ! БЕГИ В ДУШ СЛЕВА';
+    else if (genHealth < 35) hint = '⚠️ ГЕНЕРАТОР O₂ ГЛОХНЕТ! ПОЧИНИ СПРАВА';
+    ctx.fillText(hint, W / 2, H - 45);
+  }
+
+  function drawGauge(x, y, w, label, val, color, textVal) {
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#cbd5e1';
+    ctx.font = 'bold 15px system-ui';
+    ctx.fillText(label, x, y);
+
+    ctx.textAlign = 'right';
+    ctx.fillStyle = color;
+    ctx.fillText(textVal, x + w, y);
+
+    ctx.fillStyle = '#1e293b';
+    ctx.beginPath();
+    ctx.roundRect(x, y + 10, w, 16, 8);
+    ctx.fill();
+
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.roundRect(x, y + 10, Math.max(0, w * (val / 100)), 16, 8);
+    ctx.fill();
+  }
+
+  function drawMenuOverlay() {
+    ctx.fillStyle = 'rgba(5, 7, 13, 0.78)';
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = 'bold 22px system-ui';
+    ctx.fillText('ТВОЯ ИСТОРИЯ // СИМУЛЯЦИЯ ВЫЖИВАНИЯ', W / 2, 230);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '900 58px system-ui';
+    ctx.fillText('КУПОЛ «ОЛИМП-4»', W / 2, 305);
+
+    ctx.fillStyle = '#ef4444';
+    ctx.font = '800 32px system-ui';
+    ctx.fillText('ПОСЛЕДНИЙ КИСЛОРОД', W / 2, 355);
+
+    // Карточка правил
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.92)';
+    ctx.strokeStyle = 'rgba(56, 189, 248, 0.35)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.roundRect(54, 410, W - 108, 310, 24);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#e2e8f0';
+    ctx.font = '600 24px system-ui';
+    const rules = [
+      '☄️ Метеориты пробивают купол — падает давление',
+      '⚡ Тапай под трещинами — заваривай их лазером',
+      '☠️ Красная пыль отравляет лёгкие — смывай в душе',
+      '🫁 Следи за генератором O₂ у правой стены'
+    ];
+    rules.forEach((r, idx) => {
+      ctx.fillText(r, 84, 475 + idx * 64);
+    });
+
+    // Кнопка СТАРТ
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath();
+    ctx.roundRect(110, 775, W - 220, 110, 28);
+    ctx.fill();
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 36px system-ui';
+    ctx.fillText('НАЧАТЬ ВЫЖИВАНИЕ', W / 2, 842);
+  }
+
+  function drawGameOverOverlay() {
+    ctx.fillStyle = 'rgba(5, 7, 13, 0.85)';
+    ctx.fillRect(0, 0, W, H);
+
+    ctx.textAlign = 'center';
+    ctx.fillStyle = '#ef4444';
+    ctx.font = '900 54px system-ui';
+    ctx.fillText('ВЫ ПОГИБЛИ', W / 2, 260);
+
+    // Причина смерти (перенос строк)
+    ctx.fillStyle = '#fca5a5';
+    ctx.font = '700 25px system-ui';
+    wrapText(deathReason, W / 2, 330, W - 110, 34);
+
+    // Карточка результата
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.95)';
+    ctx.strokeStyle = 'rgba(239, 68, 68, 0.45)';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(70, 440, W - 140, 320, 26);
+    ctx.fill();
+    ctx.stroke();
+
+    ctx.fillStyle = '#94a3b8';
+    ctx.font = 'bold 22px system-ui';
+    ctx.fillText('ВАШ РЕЗУЛЬТАТ', W / 2, 505);
+
+    ctx.fillStyle = '#f8fafc';
+    ctx.font = '900 84px system-ui';
+    ctx.fillText(`${timeSurvived.toFixed(1)} С`, W / 2, 605);
+
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = 'bold 26px system-ui';
+    ctx.fillText(`ЛИЧНЫЙ РЕКОРД: ${bestTime.toFixed(1)} С`, W / 2, 695);
+
+    // Кнопка ИГРАТЬ СНОВА
+    ctx.fillStyle = '#ef4444';
+    ctx.beginPath();
+    ctx.roundRect(90, 825, W - 180, 100, 26);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '900 32px system-ui';
+    ctx.fillText('ИГРАТЬ СНОВА', W / 2, 886);
+
+    // Кнопка ПОДЕЛИТЬСЯ В ЧАТЕ
+    ctx.fillStyle = '#1e293b';
+    ctx.strokeStyle = '#38bdf8';
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.roundRect(90, 950, W - 180, 92, 26);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#38bdf8';
+    ctx.font = '800 26px system-ui';
+    ctx.fillText(copiedToast > 0 ? '✅ РЕЗУЛЬТАТ СКОПИРОВАН!' : '📋 СКОПИРОВАТЬ РЕКОРД ДЛЯ ЧАТА', W / 2, 1006);
+  }
+
+  function wrapText(text, x, y, maxWidth, lineHeight) {
+    const words = text.split(' ');
+    let line = '';
+    let curY = y;
+    for (let n = 0; n < words.length; n++) {
+      const testLine = line + words[n] + ' ';
+      if (ctx.measureText(testLine).width > maxWidth && n > 0) {
+        ctx.fillText(line, x, curY);
+        line = words[n] + ' ';
+        curY += lineHeight;
+      } else {
+        line = testLine;
+      }
+    }
+    ctx.fillText(line, x, curY);
+  }
+
+  // ==========================================
+  // 6. ГЛАВНЫЙ ЦИКЛ 60 FPS
+  // ==========================================
+  let lastTime = performance.now();
+  function loop(now) {
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+
+    update(dt);
+
+    ctx.save();
+    if (screenShake > 0) {
+      ctx.translate((Math.random() - 0.5) * screenShake, (Math.random() - 0.5) * screenShake);
+    }
+
+    drawBackgroundAndMars();
+    drawDomeInterior();
+    drawBreaches();
+    drawMartianHero();
+    drawParticles();
+    drawHUD();
+
+    if (state === 'MENU') drawMenuOverlay();
+    if (state === 'GAMEOVER') drawGameOverOverlay();
+
+    ctx.restore();
+    requestAnimationFrame(loop);
+  }
+
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title></title>
+</head>
+
+<body>
+  
+</body>
+
+</html>
